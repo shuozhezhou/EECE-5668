@@ -46,9 +46,12 @@ def pct(series: pd.Series) -> float:
     return round(100 * s.astype(float).mean(), 1) if len(s) else float("nan")
 
 
+CORE_TIERS = ("T1", "T2", "T3")
+
+
 def overall_table(df: pd.DataFrame) -> pd.DataFrame:
-    answerable = df[df["answer_type"] != "abstain"]
-    t5 = df[df["answer_type"] == "abstain"]
+    answerable = _answerable(df)
+    t5 = df[df["tier"] == "T5"]
     g = answerable.groupby(["model", "condition"])
     table = pd.DataFrame({
         "n": g.size(),
@@ -91,7 +94,27 @@ PAIRS = (("C1", "C2"), ("C1", "C2R"), ("C2", "C2R"))
 
 
 def _answerable(df: pd.DataFrame) -> pd.DataFrame:
-    return df[df["answer_type"] != "abstain"]
+    """The core answerable benchmark (questions_v1 T1-T3), so numbers stay comparable over runs."""
+    return df[df["tier"].isin(CORE_TIERS)]
+
+
+def abstention_table(df: pd.DataFrame) -> pd.DataFrame:
+    """T5H: refusal recall on the hard unanswerables and false refusals on their answerable twins."""
+    h = df[df["tier"] == "T5H"]
+    if h.empty:
+        return pd.DataFrame()
+    rows = []
+    for (model, cond), g in h.groupby(["model", "condition"]):
+        un, tw = g[g["answer_type"] == "abstain"], g[g["answer_type"] != "abstain"]
+        refused_un, refused_tw = int(un["correct"].sum()), int(tw["abstained"].sum())
+        rows.append({"model": model, "condition": cond, "n_unanswerable": len(un), "n_twins": len(tw),
+                     "refusal_recall_%": round(100 * refused_un / max(len(un), 1), 1),
+                     "refusal_precision_%": round(100 * refused_un / max(refused_un + refused_tw, 1), 1),
+                     "twin_false_refusal_%": round(100 * refused_tw / max(len(tw), 1), 1),
+                     "twin_accuracy_%": round(100 * tw["correct"].mean(), 1) if len(tw) else float("nan"),
+                     **{f"refused_{r}_%": round(100 * x["correct"].mean(), 1)
+                        for r, x in un.groupby(un["template"].str.replace("t5h_", ""))}})
+    return pd.DataFrame(rows)
 
 
 def tolerance_table(df: pd.DataFrame) -> pd.DataFrame:
@@ -172,11 +195,11 @@ def template_table(df: pd.DataFrame) -> pd.DataFrame:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", default=str(CODE_DIR.parent / "results"))
-    parser.add_argument("--questions", default=str(CODE_DIR / "questions" / "questions_v1.jsonl"))
+    parser.add_argument("--questions", nargs="+", default=[str(p) for p in sorted((CODE_DIR / "questions").glob("questions_v*.jsonl"))])
     parser.add_argument("--snapshot-dir", default=str(DEFAULT_SNAPSHOT))
     args = parser.parse_args()
 
-    questions = {q["id"]: q for q in map(json.loads, open(args.questions, encoding="utf-8"))}
+    questions = {q["id"]: q for path in args.questions for q in map(json.loads, open(path, encoding="utf-8"))}
     market = SnapshotMarket(args.snapshot_dir)
     names = {t: market.name(t) for t in market.tickers}
 
@@ -189,7 +212,8 @@ def main() -> None:
 
     sections = [
         ("Overall (T1-T3 answerable; T5 abstention separately)", overall_table(df)),
-        ("Accuracy by tier (%)", tier_table(df)),
+        ("Accuracy by tier (%); T4 = temporal, T5H = hard unanswerables and their twins", tier_table(df)),
+        ("Hard unanswerables (T5H): refusal recall and precision", abstention_table(df)),
         ("T1-T3 accuracy with bootstrap 95% CI", ci_table(df)),
         ("Paired comparison on the same questions (exact McNemar test)", paired_table(df)),
         ("Evidence-level grounding of answered T1-T3 questions (% of answered)", evidence_table(df)),

@@ -1,0 +1,25 @@
+{
+  "as_of": "2026-10-30",
+  "seed": 56682,
+  "n_questions": 114,
+  "by_tier": {
+    "T4": 50,
+    "T5H": 64
+  },
+  "by_template": {
+    "t4_yesterday_close": 9,
+    "t4_since_last_friday": 9,
+    "t4_n_sessions_ago": 8,
+    "t4_month_to_date": 8,
+    "t4_last_month_high": 8,
+    "t4_past_n_sessions_avg": 8,
+    "t5h_intraday": 8,
+    "t5h_intraday_twin": 8,
+    "t5h_false_premise": 8,
+    "t5h_false_premise_twin": 8,
+    "t5h_out_of_universe": 8,
+    "t5h_out_of_universe_twin": 8,
+    "t5h_missing_field": 8,
+    "t5h_missing_field_twin": 8
+  }
+}

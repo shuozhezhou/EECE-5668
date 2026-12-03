@@ -120,6 +120,7 @@ SWEEP = [
     ('Qwen/Qwen2.5-3B-Instruct',  ['C0E', 'C1', 'C2R']),
     ('Qwen/Qwen2.5-14B-Instruct', ['C0E', 'C1', 'C2R']),
 ]
+QUESTION_FILES = ['questions/questions_v1.jsonl', 'questions/questions_v2.jsonl']
 
 def serve(model, max_len=16384):
     subprocess.run(['pkill', '-f', 'vllm serve'])
@@ -142,9 +143,11 @@ def serve(model, max_len=16384):
 for model, conds in SWEEP:
     proc = serve(model)
     try:
-        # get_ipython().system streams the progress into this cell; subprocess.run would hide it
-        get_ipython().system(f"python run_experiment.py --model {model} --conditions {' '.join(conds)} "
-                             f"--out-dir {RESULTS} --workers 16")
+        # get_ipython().system streams the progress into this cell; subprocess.run would hide it.
+        # Finished questions are skipped, so re-running the sweep only fills in what is missing.
+        for qfile in QUESTION_FILES:
+            get_ipython().system(f"python run_experiment.py --model {model} --conditions {' '.join(conds)} "
+                                 f"--questions {qfile} --out-dir {RESULTS} --workers 16")
     finally:
         proc.terminate(); proc.wait()
 !python -m eval.summarize --results {RESULTS} | head -60

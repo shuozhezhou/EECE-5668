@@ -43,6 +43,12 @@ SPECS: dict[str, tuple[str, str]] = {
     "t3_max_close": ("close", "max"), "t3_total_volume": ("volume", "sum"),
     "t2_best_return": ("close", "pick_return"), "t2_higher_close": ("close", "pick_max"),
     "t2_most_volume": ("volume", "pick_max"), "t3_min_close_date": ("close", "pick_min_date"),
+    # questions_v2: temporal questions and the answerable twins of the hard unanswerables
+    "t4_yesterday_close": ("close", "value"), "t4_since_last_friday": ("close", "pct_change"),
+    "t4_n_sessions_ago": ("close", "value"), "t4_month_to_date": ("close", "pct_change"),
+    "t4_last_month_high": ("close", "max"), "t4_past_n_sessions_avg": ("close", "mean"),
+    "t5h_intraday_twin": ("close", "value"), "t5h_false_premise_twin": ("close", "pct_change"),
+    "t5h_out_of_universe_twin": ("unit", "value"), "t5h_missing_field_twin": ("required", "info"),
 }
 LABELS = ("right_evidence", "no_evidence", "wrong_field", "wrong_window", "wrong_date", "wrong_entity",
           "wrong_selection", "miscomputed", "python_output", "copied_value", "ungrounded")
@@ -124,6 +130,10 @@ def evidence_label(question: dict[str, Any], trace: dict[str, Any], graded: dict
     field, op = spec
     if field == "meta":
         field = question["meta"]["field"]
+    elif field == "unit":
+        field = "volume" if question.get("unit") == "shares" else "close"
+    elif field == "required":
+        field = question["required_data"][0]["field"]
     ev = Evidence(trace.get("tool_log", []))
     need = [(normalize_ticker(n["ticker"]), n.get("dates")) for n in question["required_data"]]
     answer = graded["parsed"]
