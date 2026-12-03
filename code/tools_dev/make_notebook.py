@@ -113,48 +113,11 @@ server.terminate()"""),
     ("markdown", """## Model sweep
 Run cells 1-4, then cell 10. It serves each model in turn, runs its conditions, scores
 everything, and flushes Drive. Use a G4 runtime: 14B needs about 30 GB in bf16, more than an L4 has."""),
-    ("code", """# 10. Model sweep: one vLLM server per model, then score and flush Drive
-import time, requests
+    ("code", """# 10. Model sweep: one vLLM server per model (list in code/tools_dev/sweep.py), then score
 !git -C {REPO} pull -q --ff-only && git -C {REPO} log --oneline -1
 %cd {REPO}/code
-SWEEP = [
-    ('Qwen/Qwen2.5-7B-Instruct',   ['C1', 'C2R', 'C3']),
-    ('Qwen/Qwen2.5-14B-Instruct',  ['C0E', 'C1', 'C2R', 'C3']),
-    ('Qwen/Qwen2.5-3B-Instruct',   ['C0E', 'C1', 'C2R']),
-    ('Qwen/Qwen2.5-1.5B-Instruct', ['C0E', 'C1', 'C2R']),
-    ('Qwen/Qwen2.5-32B-Instruct',  ['C0E', 'C1', 'C2R', 'C3']),  # ~64 GB in bf16: G4 only
-]
-QUESTION_FILES = ['questions/questions_v1.jsonl', 'questions/questions_v2.jsonl']
-
-def serve(model, max_len=16384):
-    subprocess.run(['pkill', '-f', 'vllm serve'])
-    log = open(DRIVE / 'logs' / f"vllm_{model.split('/')[-1]}.log", 'w')
-    proc = subprocess.Popen(
-        ['vllm', 'serve', model, '--enable-auto-tool-choice', '--tool-call-parser', 'hermes',
-         '--max-model-len', str(max_len), '--gpu-memory-utilization', '0.90', '--port', '8000'],
-        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    for i in range(360):
-        try:
-            if requests.get('http://localhost:8000/v1/models', timeout=2).ok:
-                print(f'{model}: ready after {i * 5}s'); return proc
-        except requests.RequestException:
-            pass
-        if proc.poll() is not None:
-            raise RuntimeError(f'{model}: server exited; see {log.name}')
-        time.sleep(5)
-    raise RuntimeError(f'{model}: not ready after 30 min')
-
-for model, conds in SWEEP:
-    proc = serve(model)
-    try:
-        # get_ipython().system streams the progress into this cell; subprocess.run would hide it.
-        # Finished questions are skipped, so re-running the sweep only fills in what is missing.
-        for qfile in QUESTION_FILES:
-            get_ipython().system(f"python run_experiment.py --model {model} --conditions {' '.join(conds)} "
-                                 f"--questions {qfile} --out-dir {RESULTS} --workers 16")
-    finally:
-        proc.terminate(); proc.wait()
-!python -m eval.summarize --results {RESULTS} | head -60
+!python tools_dev/sweep.py --out-dir {RESULTS}
+!python -m eval.summarize --results {RESULTS} | head -80
 drive.flush_and_unmount(); print('Drive flushed; you can disconnect the runtime now.')"""),
 ]
 
