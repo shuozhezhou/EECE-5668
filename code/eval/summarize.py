@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from agent.market import DEFAULT_SNAPSHOT, SnapshotMarket
+from eval.evidence import LABELS
 from eval.metrics import score_episode
 
 CODE_DIR = Path(__file__).resolve().parents[1]
@@ -147,6 +148,17 @@ def paired_table(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def evidence_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Share of answered T1-T3 questions per evidence label (eval/evidence.py), in %."""
+    e = df[df["evidence"].notna()]
+    if e.empty:
+        return pd.DataFrame()
+    t = pd.crosstab([e["model"], e["condition"]], e["evidence"], normalize="index").mul(100).round(1)
+    t = t.reindex(columns=[c for c in LABELS if c in t.columns])
+    t.insert(0, "n_answered", e.groupby(["model", "condition"]).size())
+    return t.reset_index()
+
+
 def tier_table(df: pd.DataFrame) -> pd.DataFrame:
     return (df.groupby(["model", "condition", "tier"])["correct"].apply(pct)
               .unstack("tier").reset_index())
@@ -180,6 +192,7 @@ def main() -> None:
         ("Accuracy by tier (%)", tier_table(df)),
         ("T1-T3 accuracy with bootstrap 95% CI", ci_table(df)),
         ("Paired comparison on the same questions (exact McNemar test)", paired_table(df)),
+        ("Evidence-level grounding of answered T1-T3 questions (% of answered)", evidence_table(df)),
         ("Tolerance sensitivity: T1-T3 accuracy with numeric tolerances scaled by k", tolerance_table(df)),
         ("Numeric answers: error and confidence", numeric_error_table(df)),
         ("Accuracy by template (%)", template_table(df)),

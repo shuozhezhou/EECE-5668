@@ -12,6 +12,7 @@ Usage (from the `code/` directory):
 from __future__ import annotations
 
 import json
+from datetime import date
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -199,6 +200,25 @@ def main() -> int:
     old = run_episode(q0, "C2", BrokenThenFixed("x", q0), "fake", market)
     if not (old["n_parse_retries"] == 0 and score_episode(q0, old, names)["unexecuted_tool_call"]):
         failures.append("C2 should still grade unparsed tool-call text as no answer")
+
+    # Evidence-level grounding: right value from the wrong field or the wrong window.
+    q_cl = next(q for q in questions if q["template"] == "t1_close")
+    t, d = q_cl["required_data"][0]["ticker"], q_cl["required_data"][0]["dates"][0]
+    row = market.row(t, date.fromisoformat(d))
+    day_log = [{"tool": "get_price_history", "args": {}, "result": ToolBox(market).get_price_history(t, d, d)}]
+    ev = lambda q, text, log: score_episode(q, {"condition": "C1", "final_text": text, "tool_log": log}, names)["evidence"]
+    if ev(q_cl, f"FINAL ANSWER: {q_cl['gold']}", day_log) != "right_evidence":
+        failures.append("evidence: correct lookup should be right_evidence")
+    if ev(q_cl, f"FINAL ANSWER: {float(row['low'])}", day_log) != "wrong_field" and float(row["low"]) != float(row["close"]):
+        failures.append("evidence: the day's low reported as the close should be wrong_field")
+    if ev(q_cl, f"FINAL ANSWER: {q_cl['gold']}", []) != "no_evidence":
+        failures.append("evidence: a right answer without retrieved data should be no_evidence")
+    q_avg = by_id["T3-avg_close-001"]
+    t, days = q_avg["required_data"][0]["ticker"], q_avg["required_data"][0]["dates"]
+    short = ToolBox(market).get_price_history(t, days[-5], days[-1])  # five sessions instead of twenty
+    short_mean = sum(r["close"] for r in short["rows"]) / len(short["rows"])
+    if ev(q_avg, f"FINAL ANSWER: {short_mean:.3f}", [{"tool": "get_price_history", "args": {}, "result": short}]) != "wrong_window":
+        failures.append("evidence: an average over the wrong window should be wrong_window")
 
     if failures:
         print("FAILED:\n  " + "\n  ".join(failures))

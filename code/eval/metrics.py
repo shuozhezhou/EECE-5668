@@ -26,6 +26,7 @@ from typing import Any
 from agent.answers import collect_numbers, grade, is_unexecuted_tool_call, matches, numbers_in_text
 from agent.market import normalize_ticker
 from agent.runner import NO_TOOL_CONDITIONS
+from eval.evidence import evidence_label
 
 DATA_TOOLS = {"get_quote", "get_price_history", "get_company_info"}
 
@@ -144,6 +145,8 @@ def score_episode(question: dict[str, Any], trace: dict[str, Any], names: dict[s
         "tol_width": tolerance_width(question),
         "confidence": _confidence(trace.get("final_text")),
         "n_parse_retries": trace.get("n_parse_retries", 0),
+        # Evidence-level grounding of the final answer (see eval/evidence.py).
+        "evidence": evidence_label(question, trace, g, tolerance_width(question)),
         "prompt_tokens": trace.get("usage", {}).get("prompt_tokens"),
         "completion_tokens": trace.get("usage", {}).get("completion_tokens"),
         "latency_s": trace.get("latency_s"),
