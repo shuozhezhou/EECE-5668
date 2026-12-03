@@ -94,6 +94,39 @@ PYTHON_TOOL_SCHEMA: dict[str, Any] = {
     },
 }
 
+# C2R ("repaired"): the same tool with notebook-like output and an explicit statement that each
+# call starts fresh. The error analysis found that only 30 of 112 C2 calls printed anything:
+# 38 reused variables from earlier tool results and 29 ended with a bare expression.
+PYTHON_REPL_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        **PYTHON_TOOL_SCHEMA["function"],
+        "description": (
+            "Run a short Python 3 program and return its output. The value of the last line is "
+            "printed automatically, like in a notebook. Each call starts a fresh interpreter: it "
+            "cannot see earlier tool results or variables from earlier calls, so write the numbers "
+            "you need directly into the code. No network access."
+        ),
+    },
+}
+
+# Runs the agent's code (read from stdin) and prints the value of a trailing expression.
+_REPL_DRIVER = """
+import ast, sys
+src = sys.stdin.read()
+tree = ast.parse(src, "<agent>")
+last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
+scope = {"__name__": "__main__"}
+exec(compile(tree, "<agent>", "exec"), scope)
+if last is not None:
+    value = eval(compile(ast.Expression(last.value), "<agent>", "eval"), scope)
+    if value is not None:
+        print(repr(value))
+"""
+NO_OUTPUT_NOTE = "The program printed nothing. End the code with the value you want, or use print()."
+NAME_ERROR_NOTE = ("Each python_exec call runs in a fresh interpreter, so earlier tool results and "
+                   "variables do not exist here. Write the numbers you need directly into the code.")
+
 
 def _price_row(row: pd.Series) -> dict[str, Any]:
     return {
@@ -117,14 +150,17 @@ def _optional_number(value: Any, decimals: int | None = 2) -> float | int | None
 class ToolBox:
     """Dispatches tool calls against one snapshot and logs them."""
 
-    def __init__(self, market: SnapshotMarket, enable_python: bool = False):
+    def __init__(self, market: SnapshotMarket, enable_python: bool = False, python_repl: bool = False):
         self.market = market
         self.enable_python = enable_python
+        self.python_repl = python_repl
         self.log: list[dict[str, Any]] = []
 
     @property
     def schemas(self) -> list[dict[str, Any]]:
-        return DATA_TOOL_SCHEMAS + ([PYTHON_TOOL_SCHEMA] if self.enable_python else [])
+        if not self.enable_python:
+            return DATA_TOOL_SCHEMAS
+        return DATA_TOOL_SCHEMAS + [PYTHON_REPL_TOOL_SCHEMA if self.python_repl else PYTHON_TOOL_SCHEMA]
 
     def reset(self) -> None:
         self.log = []
@@ -244,17 +280,21 @@ class ToolBox:
     def python_exec(self, code: str) -> dict[str, Any]:
         # Minimal sandbox: isolated interpreter, time limit, truncated output. Good enough
         # for arithmetic over numbers the agent already has; not a security boundary.
+        if self.python_repl:
+            cmd, stdin = [sys.executable, "-I", "-c", _REPL_DRIVER], str(code)
+        else:
+            cmd, stdin = [sys.executable, "-I", "-c", str(code)], None
         try:
-            proc = subprocess.run(
-                [sys.executable, "-I", "-c", str(code)],
-                capture_output=True,
-                text=True,
-                timeout=PYTHON_TIMEOUT_S,
-            )
+            proc = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=PYTHON_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             return {"error": f"Execution timed out after {PYTHON_TIMEOUT_S} seconds."}
         result: dict[str, Any] = {"stdout": proc.stdout[-PYTHON_MAX_OUTPUT:]}
         if proc.returncode != 0:
             result["stderr"] = proc.stderr[-PYTHON_MAX_OUTPUT:]
             result["returncode"] = proc.returncode
+        if self.python_repl:
+            if "NameError" in proc.stderr:
+                result["note"] = NAME_ERROR_NOTE
+            elif not proc.stdout.strip() and proc.returncode == 0:
+                result["note"] = NO_OUTPUT_NOTE
         return result

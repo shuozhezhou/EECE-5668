@@ -6,6 +6,8 @@ Conditions:
     C0E closed-book, must always give a concrete estimate (measures stale / fabricated recall)
     C1  data tools: get_quote, get_price_history, get_company_info
     C2  data tools + python_exec
+    C2R C2 with the plumbing repaired: notebook-like python output, a fresh-interpreter note,
+        and a retry when a tool call comes back as unparsed text
 
 The client is anything with an OpenAI-style `chat.completions.create`, e.g.
 `openai.OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")` pointed at a
@@ -18,11 +20,22 @@ import json
 import time
 from typing import Any
 
+from .answers import is_unexecuted_tool_call
 from .market import SnapshotMarket
 from .tools import ToolBox
 
-CONDITIONS = ("C0", "C0F", "C0E", "C1", "C2")
+CONDITIONS = ("C0", "C0F", "C0E", "C1", "C2", "C2R")
 NO_TOOL_CONDITIONS = ("C0", "C0F", "C0E")
+PYTHON_CONDITIONS = ("C2", "C2R")
+
+# C2R: when the server could not parse a tool call, it returns the call as text. Tell the model
+# and let it try again instead of grading that text as the answer.
+MAX_PARSE_RETRIES = 2
+PARSE_RETRY_MESSAGE = (
+    "Your last message contained a tool call that could not be parsed, so nothing was executed. "
+    "Send each tool call in the tool-call format with valid JSON arguments (double quotes). "
+    "If one call needs the result of another, make it in a later turn, after you have the result."
+)
 
 ANSWER_FORMAT = (
     "End your reply with one final line in exactly this form:\n"
@@ -79,7 +92,7 @@ def system_prompt(condition: str, as_of_text: str) -> str:
             "any price, volume or company figure you need; do not rely on memory for market data, "
             "because it may be outdated."
         )
-        if condition == "C2":
+        if condition in PYTHON_CONDITIONS:
             tools += " Use the python_exec tool for any arithmetic instead of computing in your head."
     return "\n\n".join([head, tools, RULES, ANSWER_FORMAT])
 
@@ -109,7 +122,7 @@ def run_episode(
     """Run the agent loop for one question and return a JSON-serializable trace."""
     if condition not in CONDITIONS:
         raise ValueError(f"Unknown condition {condition!r}; expected one of {CONDITIONS}")
-    toolbox = ToolBox(market, enable_python=(condition == "C2"))
+    toolbox = ToolBox(market, enable_python=condition in PYTHON_CONDITIONS, python_repl=condition == "C2R")
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt(condition, market.as_of_text)},
         {"role": "user", "content": question["question"]},
@@ -119,6 +132,7 @@ def run_episode(
     started = time.time()
     final_text: str | None = None
     status = "ok"
+    parse_retries = 0
 
     try:
         for round_idx in range(max_tool_rounds + 1):
@@ -136,7 +150,15 @@ def run_episode(
             msg = resp.choices[0].message
             messages.append(_message_to_dict(msg))
             if not getattr(msg, "tool_calls", None):
-                final_text = msg.content or ""
+                text = msg.content or ""
+                if (condition == "C2R" and is_unexecuted_tool_call(text) and parse_retries < MAX_PARSE_RETRIES
+                        and round_idx < max_tool_rounds):
+                    parse_retries += 1
+                    messages.append({"role": "user", "content": PARSE_RETRY_MESSAGE})
+                    continue
+                final_text = text
+                if round_idx == max_tool_rounds and is_unexecuted_tool_call(text):
+                    status = "max_rounds"  # tools were no longer offered, yet it still wrote a call
                 break
             for tc in msg.tool_calls:
                 result = toolbox.call(tc.function.name, tc.function.arguments)
@@ -153,6 +175,7 @@ def run_episode(
         "tool_log": toolbox.log,
         "n_tool_calls": len(toolbox.log),
         "n_llm_calls": sum(1 for m in messages if m["role"] == "assistant"),
+        "n_parse_retries": parse_retries,
         "usage": usage,
         "latency_s": round(time.time() - started, 3),
         "messages": messages,

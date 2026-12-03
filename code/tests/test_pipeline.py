@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent.answers import grade, numbers_in_text, parse_date, parse_number  # noqa: E402
 from agent.market import SnapshotMarket  # noqa: E402
+from agent.tools import ToolBox  # noqa: E402
 from agent.runner import run_episode  # noqa: E402
 from eval.metrics import score_episode  # noqa: E402
 
@@ -167,6 +168,37 @@ def main() -> int:
     no_marker = {**forced, "final_text": "I think it was 250.\nCONFIDENCE: 40"}
     if score_episode(q_close, no_marker, names)["parsed"] != 250:
         failures.append("CONFIDENCE line was parsed as the answer")
+
+    # C2R: notebook-like python output and notes; C2 keeps the original raw behaviour.
+    repl = ToolBox(market, enable_python=True, python_repl=True)
+    raw = ToolBox(market, enable_python=True)
+    checks = {
+        "trailing expression printed": repl.python_exec("x = 2\nx * 3")["stdout"].strip() == "6",
+        "print() not doubled": repl.python_exec("print(5)")["stdout"] == "5\n",
+        "no-output note": "note" in repl.python_exec("x = 1"),
+        "NameError note": "fresh interpreter" in repl.python_exec("print(rows[0])").get("note", ""),
+        "C2 unchanged": raw.python_exec("1 + 1")["stdout"] == "" and "note" not in raw.python_exec("1 + 1"),
+        "C2R schema": "fresh interpreter" in [s for s in repl.schemas if s["function"]["name"] == "python_exec"][0]["function"]["description"],
+    }
+    failures += [f"python REPL: {k}" for k, ok in checks.items() if not ok]
+
+    # C2R: a tool call that came back as unparsed text is retried; C2 grades the text as before.
+    class BrokenThenFixed(FakeClient):
+        def create(self, **kwargs):
+            self.turn += 1
+            if self.turn == 1:
+                return response("<tool_call>\n{'name': 'get_quote', 'arguments': {'ticker': 'AAPL'}}\n</tool_call>")
+            if self.turn == 2:
+                return response("", [tool_call(0, "get_quote", {"ticker": "AAPL"})])
+            return response(f"FINAL ANSWER: {format_gold(self.q)}")
+
+    q0 = questions[0]
+    fixed = run_episode(q0, "C2R", BrokenThenFixed("x", q0), "fake", market)
+    if not (fixed["n_parse_retries"] == 1 and fixed["n_tool_calls"] == 1 and score_episode(q0, fixed, names)["correct"]):
+        failures.append(f"C2R parse retry wrong: retries={fixed['n_parse_retries']} calls={fixed['n_tool_calls']}")
+    old = run_episode(q0, "C2", BrokenThenFixed("x", q0), "fake", market)
+    if not (old["n_parse_retries"] == 0 and score_episode(q0, old, names)["unexecuted_tool_call"]):
+        failures.append("C2 should still grade unparsed tool-call text as no answer")
 
     if failures:
         print("FAILED:\n  " + "\n  ".join(failures))

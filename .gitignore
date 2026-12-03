@@ -6,6 +6,7 @@ code/data/collect_log*.txt
 # Course documents (contain team contact details)
 proposal/
 midterm/
+*.docx
 *.pdf
 
 # Upload bundles and scratch files
