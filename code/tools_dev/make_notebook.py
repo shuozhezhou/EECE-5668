@@ -115,10 +115,14 @@ Run cells 1-4, then cell 10. It serves each model in turn, runs its conditions, 
 everything, and flushes Drive. Use a G4 runtime: 14B needs about 30 GB in bf16, more than an L4 has."""),
     ("code", """# 10. Model sweep: one vLLM server per model, then score and flush Drive
 import time, requests
+!git -C {REPO} pull -q --ff-only && git -C {REPO} log --oneline -1
+%cd {REPO}/code
 SWEEP = [
-    ('Qwen/Qwen2.5-7B-Instruct',  ['C2R']),
-    ('Qwen/Qwen2.5-3B-Instruct',  ['C0E', 'C1', 'C2R']),
-    ('Qwen/Qwen2.5-14B-Instruct', ['C0E', 'C1', 'C2R']),
+    ('Qwen/Qwen2.5-7B-Instruct',   ['C1', 'C2R', 'C3']),
+    ('Qwen/Qwen2.5-14B-Instruct',  ['C0E', 'C1', 'C2R', 'C3']),
+    ('Qwen/Qwen2.5-3B-Instruct',   ['C0E', 'C1', 'C2R']),
+    ('Qwen/Qwen2.5-1.5B-Instruct', ['C0E', 'C1', 'C2R']),
+    ('Qwen/Qwen2.5-32B-Instruct',  ['C0E', 'C1', 'C2R', 'C3']),  # ~64 GB in bf16: G4 only
 ]
 QUESTION_FILES = ['questions/questions_v1.jsonl', 'questions/questions_v2.jsonl']
 
