@@ -13,6 +13,9 @@ import argparse
 import json
 from pathlib import Path
 
+import math
+
+import numpy as np
 import pandas as pd
 
 from agent.market import DEFAULT_SNAPSHOT, SnapshotMarket
@@ -56,6 +59,7 @@ def overall_table(df: pd.DataFrame) -> pd.DataFrame:
         "grounding_strict_%": g["grounding_strict"].apply(pct),
         "grounding_%": g["grounding"].apply(pct),
         "tool_calls": g["n_tool_calls"].mean().round(2),
+        "parse_retries": g["n_parse_retries"].mean().round(2),
         "latency_s": g["latency_s"].mean().round(2),
     })
     table["T5_abstain_acc_%"] = t5.groupby(["model", "condition"])["correct"].apply(pct)
@@ -79,6 +83,68 @@ def numeric_error_table(df: pd.DataFrame) -> pd.DataFrame:
         "mean_confidence": g["confidence"].mean().round(1),
     })
     return table.reset_index()
+
+
+TOL_SCALES = (0.5, 1, 2, 5)
+PAIRS = (("C1", "C2"), ("C1", "C2R"), ("C2", "C2R"))
+
+
+def _answerable(df: pd.DataFrame) -> pd.DataFrame:
+    return df[df["answer_type"] != "abstain"]
+
+
+def tolerance_table(df: pd.DataFrame) -> pd.DataFrame:
+    """T1-T3 accuracy if every numeric tolerance were scaled by k (ticker/date answers unchanged)."""
+    a = _answerable(df).copy()
+    num = (a["answer_type"] == "number").to_numpy()
+    err = pd.to_numeric(a["abs_error"], errors="coerce").to_numpy(dtype=float)
+    width = pd.to_numeric(a["tol_width"], errors="coerce").to_numpy(dtype=float)
+    out = {}
+    for k in TOL_SCALES:
+        within = np.nan_to_num(err, nan=np.inf) <= k * np.nan_to_num(width, nan=0.0) + 1e-9
+        ok = np.where(num, within, a["correct"].astype(bool).to_numpy()).astype(float)
+        out[f"tol_x{k}_%"] = pd.Series(ok, index=a.index).groupby([a["model"], a["condition"]]).mean().mul(100).round(1)
+    return pd.DataFrame(out).reset_index()
+
+
+def ci_table(df: pd.DataFrame, n_boot: int = 2000, seed: int = 5668) -> pd.DataFrame:
+    """T1-T3 accuracy with a percentile bootstrap 95% interval over questions."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for (model, cond), g in _answerable(df).groupby(["model", "condition"]):
+        x = g["correct"].astype(float).to_numpy()
+        boots = rng.choice(x, size=(n_boot, len(x)), replace=True).mean(axis=1)
+        rows.append({"model": model, "condition": cond, "n": len(x), "acc_%": round(100 * x.mean(), 1),
+                     "ci95_low_%": round(100 * np.percentile(boots, 2.5), 1),
+                     "ci95_high_%": round(100 * np.percentile(boots, 97.5), 1)})
+    return pd.DataFrame(rows)
+
+
+def _mcnemar_p(b: int, c: int) -> float:
+    """Exact two-sided McNemar test: binomial test of b vs c discordant pairs."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, i) for i in range(min(b, c) + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
+def paired_table(df: pd.DataFrame) -> pd.DataFrame:
+    """Same model, same questions: where does condition B win or lose against A?"""
+    a = _answerable(df)
+    rows = []
+    for model, g in a.groupby("model"):
+        wide = g.pivot_table(index="id", columns="condition", values="correct", aggfunc="first")
+        for x, y in PAIRS:
+            if x not in wide or y not in wide:
+                continue
+            both = wide[[x, y]].dropna().astype(bool)
+            b = int((both[x] & ~both[y]).sum())  # x right, y wrong
+            c = int((~both[x] & both[y]).sum())  # y right, x wrong
+            rows.append({"model": model, "A": x, "B": y, "n": len(both), "acc_A_%": round(100 * both[x].mean(), 1),
+                         "acc_B_%": round(100 * both[y].mean(), 1), "only_A_right": b, "only_B_right": c,
+                         "mcnemar_p": round(_mcnemar_p(b, c), 4)})
+    return pd.DataFrame(rows)
 
 
 def tier_table(df: pd.DataFrame) -> pd.DataFrame:
@@ -112,6 +178,9 @@ def main() -> None:
     sections = [
         ("Overall (T1-T3 answerable; T5 abstention separately)", overall_table(df)),
         ("Accuracy by tier (%)", tier_table(df)),
+        ("T1-T3 accuracy with bootstrap 95% CI", ci_table(df)),
+        ("Paired comparison on the same questions (exact McNemar test)", paired_table(df)),
+        ("Tolerance sensitivity: T1-T3 accuracy with numeric tolerances scaled by k", tolerance_table(df)),
         ("Numeric answers: error and confidence", numeric_error_table(df)),
         ("Accuracy by template (%)", template_table(df)),
     ]

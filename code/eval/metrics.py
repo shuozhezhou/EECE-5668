@@ -29,6 +29,24 @@ from agent.runner import NO_TOOL_CONDITIONS
 
 DATA_TOOLS = {"get_quote", "get_price_history", "get_company_info"}
 
+# Grading-time tolerance overrides (the question file stays byte-identical). A total volume is an
+# exact integer sum: the generator's 0.2% relative tolerance let one answer that no tool produced
+# count as correct (T3-total_volume-009, 0.1% off).
+TOLERANCE_OVERRIDES = {"t3_total_volume": {"abs": 0.5, "rel": 0.0}}
+
+
+def effective_question(question: dict[str, Any]) -> dict[str, Any]:
+    override = TOLERANCE_OVERRIDES.get(question["template"])
+    return {**question, "tolerance": override} if override else question
+
+
+def tolerance_width(question: dict[str, Any]) -> float | None:
+    """Largest absolute error still graded correct, for numeric questions."""
+    if question["answer_type"] != "number":
+        return None
+    tol = question.get("tolerance", {})
+    return max(tol.get("abs", 0.0), tol.get("rel", 0.0) * abs(float(question["gold"])))
+
 
 def _successful(log: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [c for c in log if isinstance(c.get("result"), dict) and "error" not in c["result"]]
@@ -92,6 +110,7 @@ def _confidence(text: str | None) -> float | None:
 
 
 def score_episode(question: dict[str, Any], trace: dict[str, Any], names: dict[str, str] | None = None) -> dict[str, Any]:
+    question = effective_question(question)
     g = grade(question, trace.get("final_text"), names)
     log = trace.get("tool_log", [])
     data_calls = [c for c in _successful(log) if c["tool"] in DATA_TOOLS]
@@ -120,7 +139,11 @@ def score_episode(question: dict[str, Any], trace: dict[str, Any], names: dict[s
         "rel_error": (abs(g["parsed"] - float(question["gold"])) / abs(float(question["gold"]))
                       if question["answer_type"] == "number" and isinstance(g["parsed"], float)
                       and float(question["gold"]) != 0 else None),
+        "abs_error": (abs(g["parsed"] - float(question["gold"]))
+                      if question["answer_type"] == "number" and isinstance(g["parsed"], float) else None),
+        "tol_width": tolerance_width(question),
         "confidence": _confidence(trace.get("final_text")),
+        "n_parse_retries": trace.get("n_parse_retries", 0),
         "prompt_tokens": trace.get("usage", {}).get("prompt_tokens"),
         "completion_tokens": trace.get("usage", {}).get("completion_tokens"),
         "latency_s": trace.get("latency_s"),
