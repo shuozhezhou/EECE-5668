@@ -6,6 +6,8 @@ Conditions:
     C0E closed-book, must always give a concrete estimate (measures stale / fabricated recall)
     C1  data tools: get_quote, get_price_history, get_company_info
     C2  data tools + python_exec
+    C1T C1 with clearer tool affordances: get_price_history takes n_sessions, and get_quote says
+        it only covers the latest session (targets the window and wrong-tool errors of C1)
     C2R C2 with the plumbing repaired: notebook-like python output, a fresh-interpreter note,
         and a retry when a tool call comes back as unparsed text
     C3  C2R plus one verification round: numbers in the draft answer that appear in no tool
@@ -26,7 +28,7 @@ from .answers import collect_numbers, is_unexecuted_tool_call, matches, numbers_
 from .market import SnapshotMarket
 from .tools import ToolBox
 
-CONDITIONS = ("C0", "C0F", "C0E", "C1", "C2", "C2R", "C3")
+CONDITIONS = ("C0", "C0F", "C0E", "C1", "C1T", "C2", "C2R", "C3")
 NO_TOOL_CONDITIONS = ("C0", "C0F", "C0E")
 PYTHON_CONDITIONS = ("C2", "C2R", "C3")
 REPAIRED_CONDITIONS = ("C2R", "C3")  # repaired python plumbing and parse retries
@@ -142,7 +144,8 @@ def run_episode(
     """Run the agent loop for one question and return a JSON-serializable trace."""
     if condition not in CONDITIONS:
         raise ValueError(f"Unknown condition {condition!r}; expected one of {CONDITIONS}")
-    toolbox = ToolBox(market, enable_python=condition in PYTHON_CONDITIONS, python_repl=condition in REPAIRED_CONDITIONS)
+    toolbox = ToolBox(market, enable_python=condition in PYTHON_CONDITIONS, python_repl=condition in REPAIRED_CONDITIONS,
+                      affordances=condition == "C1T")
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt(condition, market.as_of_text)},
         {"role": "user", "content": question["question"]},

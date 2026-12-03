@@ -201,6 +201,17 @@ def main() -> int:
     if not (old["n_parse_retries"] == 0 and score_episode(q0, old, names)["unexecuted_tool_call"]):
         failures.append("C2 should still grade unparsed tool-call text as no answer")
 
+    # C1T: get_price_history accepts the last n trading sessions; C1 keeps its original schema.
+    aff = ToolBox(market, affordances=True)
+    q_avg20 = by_id["T3-avg_close-001"]
+    t20, days20 = q_avg20["required_data"][0]["ticker"], q_avg20["required_data"][0]["dates"]
+    got = aff.get_price_history(t20, end_date=days20[-1], n_sessions=len(days20))
+    if [r["date"] for r in got.get("rows", [])] != days20:
+        failures.append("C1T: n_sessions should return exactly the required trading days")
+    names_c1 = {s["function"]["name"]: s for s in ToolBox(market).schemas}
+    if "n_sessions" in names_c1["get_price_history"]["function"]["parameters"]["properties"]:
+        failures.append("C1 schema must stay unchanged")
+
     # C3: a draft answer with a number that no tool returned gets one verification round.
     class GuessThenCheck(FakeClient):
         def create(self, **kwargs):

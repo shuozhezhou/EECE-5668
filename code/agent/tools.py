@@ -78,6 +78,40 @@ DATA_TOOL_SCHEMAS: list[dict[str, Any]] = [
     },
 ]
 
+# C1T ("tool affordances"): the same data, with tool descriptions that address the two most common
+# C1 tool failures in the error analysis: computing "N trading days" as calendar days (14 cases)
+# and calling get_quote for a past date (11 cases).
+AFFORDANCE_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {"type": "function", "function": {
+        **DATA_TOOL_SCHEMAS[0]["function"],
+        "description": (
+            "Latest daily quote for a stock: only the most recent completed trading session's open, "
+            "high, low, close, volume, and the change versus the previous close. For any earlier "
+            "date, use get_price_history instead."
+        ),
+    }},
+    {"type": "function", "function": {
+        "name": "get_price_history",
+        "description": (
+            "Daily OHLCV prices for a stock. Only trading days are returned; weekends and market "
+            "holidays have no rows. Give either start_date and end_date, or n_sessions and end_date "
+            "for the last n trading sessions ending on end_date (for questions about 'the N trading "
+            "days ending on ...')."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "ticker": {"type": "string", "description": "Stock ticker symbol, e.g. AAPL."},
+                "start_date": {"type": "string", "description": "First date, YYYY-MM-DD."},
+                "end_date": {"type": "string", "description": "Last date, YYYY-MM-DD."},
+                "n_sessions": {"type": "integer", "description": "Number of trading sessions ending on end_date."},
+            },
+            "required": ["ticker", "end_date"],
+        },
+    }},
+    DATA_TOOL_SCHEMAS[2],
+]
+
 PYTHON_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
     "function": {
@@ -150,17 +184,20 @@ def _optional_number(value: Any, decimals: int | None = 2) -> float | int | None
 class ToolBox:
     """Dispatches tool calls against one snapshot and logs them."""
 
-    def __init__(self, market: SnapshotMarket, enable_python: bool = False, python_repl: bool = False):
+    def __init__(self, market: SnapshotMarket, enable_python: bool = False, python_repl: bool = False,
+                 affordances: bool = False):
         self.market = market
         self.enable_python = enable_python
         self.python_repl = python_repl
+        self.affordances = affordances
         self.log: list[dict[str, Any]] = []
 
     @property
     def schemas(self) -> list[dict[str, Any]]:
+        data = AFFORDANCE_TOOL_SCHEMAS if self.affordances else DATA_TOOL_SCHEMAS
         if not self.enable_python:
-            return DATA_TOOL_SCHEMAS
-        return DATA_TOOL_SCHEMAS + [PYTHON_REPL_TOOL_SCHEMA if self.python_repl else PYTHON_TOOL_SCHEMA]
+            return data
+        return data + [PYTHON_REPL_TOOL_SCHEMA if self.python_repl else PYTHON_TOOL_SCHEMA]
 
     def reset(self) -> None:
         self.log = []
@@ -218,13 +255,23 @@ class ToolBox:
         quote["currency"] = "USD"
         return quote
 
-    def get_price_history(self, ticker: str, start_date: str, end_date: str) -> dict[str, Any]:
+    def get_price_history(self, ticker: str, start_date: str | None = None, end_date: str | None = None,
+                          n_sessions: int | None = None) -> dict[str, Any]:
         if err := self._unknown_ticker(ticker):
             return err
+        if end_date is None or (start_date is None and n_sessions is None):
+            return {"error": "Give end_date, and either start_date or n_sessions."}
         try:
-            start, end = date.fromisoformat(str(start_date)), date.fromisoformat(str(end_date))
-        except ValueError:
-            return {"error": "Dates must be in YYYY-MM-DD format."}
+            end = date.fromisoformat(str(end_date))
+            if start_date is None:  # the last n trading sessions ending on end_date (C1T only)
+                n = int(n_sessions)
+                if not 1 <= n <= MAX_HISTORY_ROWS:
+                    return {"error": f"n_sessions must be between 1 and {MAX_HISTORY_ROWS}."}
+                sessions = self.market.trading_days_ending(min(end, self.market.as_of), n)
+                start_date = sessions[0].isoformat()
+            start = date.fromisoformat(str(start_date))
+        except (ValueError, TypeError, IndexError):
+            return {"error": "Dates must be in YYYY-MM-DD format and n_sessions a positive integer."}
         if start > end:
             return {"error": "start_date is after end_date."}
         as_of = self.market.as_of

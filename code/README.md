@@ -14,7 +14,7 @@ Everything runs against a frozen snapshot, so results are reproducible.
 | `questions/generate_v2.py` | Final-report extension: temporal tier T4 and hard unanswerables with answerable twins (T5H) |
 | `questions/questions_v1.jsonl` | The generated benchmark (200 questions) and `questions_v1.meta.json` |
 | `tests/check_questions.py` | Re-derives every gold answer from the raw tables, independent of `agent/` |
-| `agent/runner.py` | Agent loop for conditions C0 (no tools), C0F (no tools, estimate unless unanswerable + confidence), C0E (no tools, must always estimate), C1 (data tools), C2 (+ `python_exec`), C2R (C2 with notebook-like python output and a retry for unparsed tool calls), C3 (C2R + one verification round on unsupported numbers) |
+| `agent/runner.py` | Agent loop for conditions C0 (no tools), C0F (no tools, estimate unless unanswerable + confidence), C0E (no tools, must always estimate), C1 (data tools), C1T (C1 with clearer tool affordances), C2 (+ `python_exec`), C2R (C2 with notebook-like python output and a retry for unparsed tool calls), C3 (C2R + one verification round on unsupported numbers) |
 | `agent/answers.py` | Final-answer parsing, grading, and number extraction for grounding |
 | `eval/evidence.py` | Evidence-level grounding: was each answer computed from the right (ticker, date, field) data? |
 | `eval/metrics.py` | Per-episode metrics: accuracy, abstention, tool skip, data coverage, grounding |

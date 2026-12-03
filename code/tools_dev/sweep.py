@@ -20,8 +20,8 @@ import requests
 CODE_DIR = Path(__file__).resolve().parents[1]
 QUESTION_FILES = [CODE_DIR / "questions" / "questions_v1.jsonl", CODE_DIR / "questions" / "questions_v2.jsonl"]
 SWEEP = [
-    ("Qwen/Qwen2.5-7B-Instruct", ["C1", "C2R", "C3"]),
-    ("Qwen/Qwen2.5-14B-Instruct", ["C0E", "C1", "C2R", "C3"]),
+    ("Qwen/Qwen2.5-7B-Instruct", ["C1", "C1T", "C2R", "C3"]),
+    ("Qwen/Qwen2.5-14B-Instruct", ["C0E", "C1", "C1T", "C2R", "C3"]),
     ("Qwen/Qwen2.5-3B-Instruct", ["C0E", "C1", "C2R"]),
     ("Qwen/Qwen2.5-1.5B-Instruct", ["C0E", "C1", "C2R"]),
     ("Qwen/Qwen2.5-32B-Instruct", ["C0E", "C1", "C2R", "C3"]),  # ~64 GB in bf16
