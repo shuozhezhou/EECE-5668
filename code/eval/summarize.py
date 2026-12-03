@@ -64,6 +64,8 @@ def overall_table(df: pd.DataFrame) -> pd.DataFrame:
         "grounding_%": g["grounding"].apply(pct),
         "tool_calls": g["n_tool_calls"].mean().round(2),
         "parse_retries": g["n_parse_retries"].mean().round(2),
+        "verify_rounds": g["n_verify_rounds"].mean().round(2),
+        "completion_tokens": g["completion_tokens"].mean().round(0),
         "latency_s": g["latency_s"].mean().round(2),
     })
     table["T5_abstain_acc_%"] = t5.groupby(["model", "condition"])["correct"].apply(pct)
@@ -90,7 +92,7 @@ def numeric_error_table(df: pd.DataFrame) -> pd.DataFrame:
 
 
 TOL_SCALES = (0.5, 1, 2, 5)
-PAIRS = (("C1", "C2"), ("C1", "C2R"), ("C2", "C2R"))
+PAIRS = (("C1", "C2"), ("C1", "C2R"), ("C2", "C2R"), ("C2R", "C3"))
 
 
 def _answerable(df: pd.DataFrame) -> pd.DataFrame:

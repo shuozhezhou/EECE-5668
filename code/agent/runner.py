@@ -8,6 +8,8 @@ Conditions:
     C2  data tools + python_exec
     C2R C2 with the plumbing repaired: notebook-like python output, a fresh-interpreter note,
         and a retry when a tool call comes back as unparsed text
+    C3  C2R plus one verification round: numbers in the draft answer that appear in no tool
+        output are sent back to the model to check (uses the tool log only, never the gold)
 
 The client is anything with an OpenAI-style `chat.completions.create`, e.g.
 `openai.OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")` pointed at a
@@ -20,13 +22,14 @@ import json
 import time
 from typing import Any
 
-from .answers import is_unexecuted_tool_call
+from .answers import collect_numbers, is_unexecuted_tool_call, matches, numbers_in_text
 from .market import SnapshotMarket
 from .tools import ToolBox
 
-CONDITIONS = ("C0", "C0F", "C0E", "C1", "C2", "C2R")
+CONDITIONS = ("C0", "C0F", "C0E", "C1", "C2", "C2R", "C3")
 NO_TOOL_CONDITIONS = ("C0", "C0F", "C0E")
-PYTHON_CONDITIONS = ("C2", "C2R")
+PYTHON_CONDITIONS = ("C2", "C2R", "C3")
+REPAIRED_CONDITIONS = ("C2R", "C3")  # repaired python plumbing and parse retries
 
 # C2R: when the server could not parse a tool call, it returns the call as text. Tell the model
 # and let it try again instead of grading that text as the answer.
@@ -36,6 +39,23 @@ PARSE_RETRY_MESSAGE = (
     "Send each tool call in the tool-call format with valid JSON arguments (double quotes). "
     "If one call needs the result of another, make it in a later turn, after you have the result."
 )
+
+# C3: one programmatic verification round over the draft answer. It sees only the tool log.
+MAX_VERIFY_ROUNDS = 1
+VERIFY_MESSAGE = (
+    "Before you finish, check your answer. These numbers in your reply do not appear in any tool "
+    "output: {numbers}. If a number should come from the data, look it up. If you derived it, "
+    "recompute it with python_exec. Then give your final answer again in the required format."
+)
+
+
+def unsupported_numbers(text: str, question_text: str, tool_log: list[dict[str, Any]]) -> list[str]:
+    """Numbers asserted in a reply that match no tool output (python stdout included) or the question."""
+    evidence = [x for call in tool_log for x in collect_numbers(call.get("result"))]
+    from_question = [n["value"] for n in numbers_in_text(question_text)]
+    flagged = [n["text"] for n in numbers_in_text(text) if not matches(n, evidence) and not matches(n, from_question)]
+    return list(dict.fromkeys(flagged))  # each number once, in order
+
 
 ANSWER_FORMAT = (
     "End your reply with one final line in exactly this form:\n"
@@ -122,7 +142,7 @@ def run_episode(
     """Run the agent loop for one question and return a JSON-serializable trace."""
     if condition not in CONDITIONS:
         raise ValueError(f"Unknown condition {condition!r}; expected one of {CONDITIONS}")
-    toolbox = ToolBox(market, enable_python=condition in PYTHON_CONDITIONS, python_repl=condition == "C2R")
+    toolbox = ToolBox(market, enable_python=condition in PYTHON_CONDITIONS, python_repl=condition in REPAIRED_CONDITIONS)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt(condition, market.as_of_text)},
         {"role": "user", "content": question["question"]},
@@ -133,6 +153,7 @@ def run_episode(
     final_text: str | None = None
     status = "ok"
     parse_retries = 0
+    verify_rounds, verify_flagged = 0, []
 
     try:
         for round_idx in range(max_tool_rounds + 1):
@@ -151,7 +172,7 @@ def run_episode(
             messages.append(_message_to_dict(msg))
             if not getattr(msg, "tool_calls", None):
                 text = msg.content or ""
-                if (condition == "C2R" and is_unexecuted_tool_call(text) and parse_retries < MAX_PARSE_RETRIES
+                if (condition in REPAIRED_CONDITIONS and is_unexecuted_tool_call(text) and parse_retries < MAX_PARSE_RETRIES
                         and round_idx < max_tool_rounds):
                     parse_retries += 1
                     messages.append({"role": "user", "content": PARSE_RETRY_MESSAGE})
@@ -159,6 +180,14 @@ def run_episode(
                 final_text = text
                 if round_idx == max_tool_rounds and is_unexecuted_tool_call(text):
                     status = "max_rounds"  # tools were no longer offered, yet it still wrote a call
+                if (condition == "C3" and verify_rounds < MAX_VERIFY_ROUNDS and round_idx < max_tool_rounds
+                        and not is_unexecuted_tool_call(text)):
+                    flagged = unsupported_numbers(text, question["question"], toolbox.log)
+                    if flagged:
+                        verify_rounds += 1
+                        verify_flagged.append(flagged)
+                        messages.append({"role": "user", "content": VERIFY_MESSAGE.format(numbers=", ".join(flagged))})
+                        continue
                 break
             for tc in msg.tool_calls:
                 result = toolbox.call(tc.function.name, tc.function.arguments)
@@ -176,6 +205,8 @@ def run_episode(
         "n_tool_calls": len(toolbox.log),
         "n_llm_calls": sum(1 for m in messages if m["role"] == "assistant"),
         "n_parse_retries": parse_retries,
+        "n_verify_rounds": verify_rounds,
+        "verify_flagged": verify_flagged,
         "usage": usage,
         "latency_s": round(time.time() - started, 3),
         "messages": messages,

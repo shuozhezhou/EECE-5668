@@ -145,6 +145,7 @@ def score_episode(question: dict[str, Any], trace: dict[str, Any], names: dict[s
         "tol_width": tolerance_width(question),
         "confidence": _confidence(trace.get("final_text")),
         "n_parse_retries": trace.get("n_parse_retries", 0),
+        "n_verify_rounds": trace.get("n_verify_rounds", 0),
         # Evidence-level grounding of the final answer (see eval/evidence.py).
         "evidence": evidence_label(question, trace, g, tolerance_width(question)),
         "prompt_tokens": trace.get("usage", {}).get("prompt_tokens"),

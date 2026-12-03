@@ -201,6 +201,24 @@ def main() -> int:
     if not (old["n_parse_retries"] == 0 and score_episode(q0, old, names)["unexecuted_tool_call"]):
         failures.append("C2 should still grade unparsed tool-call text as no answer")
 
+    # C3: a draft answer with a number that no tool returned gets one verification round.
+    class GuessThenCheck(FakeClient):
+        def create(self, **kwargs):
+            self.turn += 1
+            if self.turn == 1:
+                return response("", [tool_call(i, c["tool"], c["args"]) for i, c in enumerate(self.q["gold_calls"])])
+            if self.turn == 2:
+                return response("I think it closed at 123.45.\nFINAL ANSWER: 123.45")
+            return response(f"Checked against the data.\nFINAL ANSWER: {format_gold(self.q)}")
+
+    q_c3 = next(q for q in questions if q["template"] == "t1_close")
+    c3 = run_episode(q_c3, "C3", GuessThenCheck("x", q_c3), "fake", market)
+    if not (c3["n_verify_rounds"] == 1 and c3["verify_flagged"] == [["123.45"]] and score_episode(q_c3, c3, names)["correct"]):
+        failures.append(f"C3 verification wrong: rounds={c3['n_verify_rounds']} flagged={c3['verify_flagged']}")
+    grounded = run_episode(q_c3, "C3", FakeClient("oracle", q_c3), "fake", market)
+    if grounded["n_verify_rounds"] != 0:
+        failures.append("C3 should not ask to verify an answer whose numbers all come from tool outputs")
+
     # Evidence-level grounding: right value from the wrong field or the wrong window.
     q_cl = next(q for q in questions if q["template"] == "t1_close")
     t, d = q_cl["required_data"][0]["ticker"], q_cl["required_data"][0]["dates"][0]
