@@ -174,7 +174,7 @@ def paired_table(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def evidence_table(df: pd.DataFrame) -> pd.DataFrame:
-    """Share of answered T1-T3 questions per evidence label (eval/evidence.py), in %."""
+    """Share of answered questions (T1-T4, T5H twins) per evidence label (eval/evidence.py), in %."""
     e = df[df["evidence"].notna()]
     if e.empty:
         return pd.DataFrame()
@@ -218,7 +218,7 @@ def main() -> None:
         ("Hard unanswerables (T5H): refusal recall and precision", abstention_table(df)),
         ("T1-T3 accuracy with bootstrap 95% CI", ci_table(df)),
         ("Paired comparison on the same questions (exact McNemar test)", paired_table(df)),
-        ("Evidence-level grounding of answered T1-T3 questions (% of answered)", evidence_table(df)),
+        ("Evidence-level grounding of answered questions: T1-T4 and the T5H twins (% of answered)", evidence_table(df)),
         ("Tolerance sensitivity: T1-T3 accuracy with numeric tolerances scaled by k", tolerance_table(df)),
         ("Numeric answers: error and confidence", numeric_error_table(df)),
         ("Accuracy by template (%)", template_table(df)),
